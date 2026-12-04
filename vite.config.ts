@@ -8,7 +8,18 @@ export default defineConfig(({ mode }) => {
   const handler = createHandler(env, true)
   return {
     plugins: [react(), VitePWA({
-      manifest: false,
+      includeAssets: ['favicon.svg'],
+      manifest: {
+        name: '间取手帖',
+        short_name: '间取手帖',
+        description: '原创网页版建筑空间解谜，含 24 关教学委托与每日建筑挑战。',
+        lang: 'zh-CN',
+        start_url: '/',
+        display: 'standalone',
+        background_color: '#f9f6e9',
+        theme_color: '#386350',
+        icons: [{ src: '/favicon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
+      },
       registerType: 'autoUpdate',
       workbox: { navigateFallbackDenylist: [/^\/api\//], cleanupOutdatedCaches: true },
     }), {
