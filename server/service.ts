@@ -44,6 +44,7 @@ function usernameOf(raw: unknown) {
 
 export function createService(url: string, secret: string) {
   const sql = postgres(url, { max: 3, prepare: false, idle_timeout: 20, connect_timeout: 8, onnotice: () => {} })
+  process.once('SIGTERM', () => { void sql.end({ timeout: 1 }).catch(() => {}) })
   const digest = (value: string) => createHmac('sha256', secret).update(value).digest('hex')
   const recoveryDigest = (code: string) => digest(`recovery:${code}`)
   const rateDigest = (value: string) => digest(`rate:${value}`)

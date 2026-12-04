@@ -82,7 +82,7 @@ export function createHandler(env: NodeJS.ProcessEnv, local = false) {
         return reply(res, 200, { profile, progress: await service.progress(profile) })
       }
       if (method !== 'POST' && method !== 'PUT') throw error(404, 'NOT_FOUND', '接口不存在。')
-      const origin = env.APP_ORIGIN ?? `${local ? 'http' : 'https'}://${req.headers.host ?? ''}`
+      const origin = env.APP_ORIGIN?.trim().replace(/\/+$/, '') || `${local ? 'http' : 'https'}://${req.headers.host ?? ''}`
       if (req.headers.origin !== origin) throw error(403, 'ORIGIN_INVALID', '请求来源与当前应用不一致。')
       const route = contract[`${method} ${path}` as keyof typeof contract]
       if (!route || !('input' in route)) throw error(404, 'NOT_FOUND', '接口不存在。')
@@ -124,6 +124,7 @@ export function createHandler(env: NodeJS.ProcessEnv, local = false) {
       throw error(404, 'NOT_FOUND', '接口不存在。')
     } catch (cause) {
       if (cause instanceof ApiError) return reply(res, cause.status, { code: cause.code, message: cause.message, detail: cause.detail })
+      console.error('[api]', req.method, req.url, cause)
       return reply(res, 503, { code: 'SERVICE_UNAVAILABLE', message: '服务暂时不可用，请稍后再试。' })
     }
   }
