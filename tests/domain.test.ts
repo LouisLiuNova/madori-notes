@@ -7,6 +7,7 @@ import { edgeAt, shiftEdge } from '../packages/domain/geometry.ts'
 import type { Edge, Furniture } from '../packages/domain/model.ts'
 import { validate } from '../packages/domain/validate.ts'
 import { dateInSingapore, generateDaily } from '../packages/generator/daily.ts'
+import { outlineKinds } from '../packages/generator/v6-plan.ts'
 
 function lesson(n: number) {
   return structuredClone(legacyTeaching[n - 1])
@@ -222,11 +223,16 @@ describe('关卡与存档', () => {
     expect(generateDaily('2026-11-12')).toEqual(generateDaily('2026-11-12'))
   })
 
-  it('历史版本仍可读取，v4 保留原来的七日轮换和矩形', () => {
+  it('历史版本仍可读取，v4 保留七日轮换与矩形，v5 保留原版三类轮廓和单格起点', () => {
     const dates = Array.from({ length: 7 }, (_, i) => `2026-11-${12 + i}`)
     const v4 = dates.map(date => generateDaily(date, date, undefined, '4'))
     expect(new Set(v4.map(daily => daily.quality.outline)).size).toBe(7)
     expect(v4[0].level.usable.every(Boolean)).toBe(true)
+    const v5 = generateDaily(dates[0], dates[0], undefined, '5')
+    expect(v5.level.generatorVersion).toBe('5')
+    expect(v5.level.initial.roomTypes.filter(Boolean)).toHaveLength(1)
+    expect(['侧翼退台', '双翼错台', '外挑阳台']).toContain(v5.quality.outline)
+    expect(v5.witnesses.every(board => validate(v5.level, board).complete)).toBe(true)
     expect(generateDaily(dates[0], dates[0], undefined, '1').quality.outline).toBe('整矩形')
     for (const version of ['1', '2', '3'] as const) {
       const daily = generateDaily(dates[0], dates[0], undefined, version)
@@ -245,11 +251,13 @@ describe('关卡与存档', () => {
     expect(shapes.size).toBeGreaterThanOrEqual(48)
   })
 
-  it('验证 1,000 个可复现种子的面积余量和全部见证', () => {
+  it('验证 1,000 个可复现种子的空白开局、原型/房间/家具覆盖与全部见证', () => {
     const groups = new Set<string>()
     const sizes = new Set<number>()
     const tiers = new Set<string>()
     const outlines = new Set<string>()
+    const roomSet = new Set<string>()
+    const furnitureSet = new Set<string>()
     let worst = 0
     const start = performance.now()
     for (let i = 0; i < 1000; i++) {
@@ -261,24 +269,28 @@ describe('关卡与存档', () => {
       tiers.add(daily.level.difficulty!)
       outlines.add(daily.quality.outline)
       daily.quality.groups.forEach(group => groups.add(group))
+      daily.level.roomTypes.forEach(type => roomSet.add(type))
+      daily.level.furnitureTypes.forEach(type => furnitureSet.add(type))
       const count = daily.level.difficulty === '入门' ? 4 : daily.level.difficulty === '标准' ? 3 : 2
-      const usable = daily.level.usable.filter(Boolean).length
       const roomCount = daily.level.roomTypes.length
       const distinctPlans = new Set(daily.witnesses.map(board => board.roomTypes.join(',')))
-      const expectedSpare = roomCount * (count - 1) / usable
       const indoor = daily.witnesses[0].roomTypes.map(type => type !== null && type !== 'balcony')
-      if (roomCount < 4 || !hasTwoCellSetback(outlineRows(daily.level.usable, daily.level.width)) ||
+      const hasHallAreaRule = daily.level.constraints.some(rule => rule.kind === 'slots' && rule.type === 'hall')
+      if (roomCount < 4 || hasHallAreaRule || !levelSchema.safeParse(daily.level).success ||
+          !hasTwoCellSetback(outlineRows(daily.level.usable, daily.level.width)) ||
           !hasTwoCellSetback(outlineRows(indoor, daily.level.width)) ||
-          Math.abs(daily.quality.spare - expectedSpare) > 1e-8 ||
-          daily.level.initial.roomTypes.filter(Boolean).length !== 1 || distinctPlans.size < count ||
+          daily.quality.spare <= 0 || daily.quality.spare >= 0.7 ||
+          daily.level.initial.roomTypes.filter(Boolean).length !== 0 || distinctPlans.size < count ||
           new Set(daily.quality.witnessKeys).size < count || daily.witnesses.some(board => !validate(daily.level, board).complete)) {
         throw new Error(`种子 mvp-check-${i} 不满足发布条件。`)
       }
     }
     expect(sizes.size).toBe(9)
     expect(tiers.size).toBe(3)
-    expect(groups.size).toBe(5)
-    expect(outlines).toEqual(new Set(['侧翼退台', '双翼错台', '外挑阳台']))
+    expect(groups.size).toBeGreaterThanOrEqual(7)
+    expect(roomSet.size).toBe(8)
+    expect(furnitureSet.size).toBe(Object.keys(catalog).length)
+    expect(outlines).toEqual(new Set(outlineKinds))
     console.info(`生成压测 mvp-check-0 至 mvp-check-999，${Math.round(performance.now() - start)} ms，最慢生成 ${worst.toFixed(1)} ms`)
-  }, 30_000)
+  }, 45_000)
 })

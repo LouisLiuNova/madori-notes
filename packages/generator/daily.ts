@@ -4,9 +4,10 @@ import type { Board, Constraint, Edge, Level, Opening, RoomType } from '../domai
 import { maskBoard, shellMask, shellNames } from '../domain/shell.ts'
 import { validate } from '../domain/validate.ts'
 import { residentialDaily } from './residential.ts'
+import { generateDailyV6 } from './v6.ts'
 
-export const generatorVersion = '5'
-export const generatorVersions = ['1', '2', '3', '4', generatorVersion] as const
+export const generatorVersion = '6'
+export const generatorVersions = ['1', '2', '3', '4', '5', generatorVersion] as const
 export type GeneratorVersion = typeof generatorVersions[number]
 export const dateInSingapore = (time = new Date()) => new Date(time.getTime() + 8 * 3600_000).toISOString().slice(0, 10)
 export const validDate = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) &&
@@ -37,6 +38,7 @@ function key(board: Board) {
 
 function candidate(date: string, seed: string, attempt: number, size: number | undefined, version: GeneratorVersion): Daily | undefined {
   const random = randomFor(`${seed}:${attempt}`)
+  if (version === '6') return generateDailyV6(date, seed, size, attempt, random, key, randomFor(`${seed}:tier`)(3))
   if (version === '4' || version === '5') return residentialDaily(date, seed, size, attempt, random, key, version)
   const tier = random(3)
   const n = size ?? (8 + random(9))
@@ -139,6 +141,12 @@ export function generateDaily(date: string, seed = date, size?: number, version:
     if (daily) return daily
   }
   const backup = candidate(date, '备用-1', 0, size, version)
-  if (!backup) throw new Error('生成预算内没有合格的每日题。')
-  return backup
+  if (backup) return backup
+  if (version === '6') {
+    for (let retry = 1; retry < 10; retry++) {
+      const recovered = candidate(date, '备用-1', retry, size, version)
+      if (recovered) return recovered
+    }
+  }
+  throw new Error('生成预算内没有合格的每日题。')
 }

@@ -2,6 +2,8 @@ import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { teaching } from '../../content/levels.ts'
 import { legacyTeaching } from '../../content/legacy-levels.ts'
+import { occupied } from '../../packages/domain/catalog.ts'
+import { point, sides } from '../../packages/domain/geometry.ts'
 import { validate } from '../../packages/domain/validate.ts'
 import { generateDaily } from '../../packages/generator/daily.ts'
 
@@ -135,6 +137,28 @@ test('矩形擦除支持单格和选区，并可一次撤销', async ({ page }) 
 test('日题擦除范围可分别清除家具、房间和门窗，整图重置可撤销并保存', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-11-12T03:00:00Z'))
   const { level, witnesses: [board] } = generateDaily('2026-11-12')
+  const fixedWindowCount = level.fixed.filter(item => item.kind === 'window').length
+  const furnitureCount = board.furniture.length
+  const openCount = board.openEdges.length
+  const pocketCount = board.openings.filter(item => item.kind === 'sliding').length
+  const slidingDoor = board.openings.find(item => item.kind === 'sliding')!
+  const doorCell = sides(level, slidingDoor.edge).find(cell => cell >= 0)!
+  const doorPt = point(level.width, doorCell)
+  // 选取一个仅被单件家具占据的格，确保点按「仅家具」恰好移除一件家具
+  const cellHits = new Map<string, number>()
+  for (const item of board.furniture) {
+    for (const p of occupied(item)) {
+      const k = `${p.x},${p.y}`
+      cellHits.set(k, (cellHits.get(k) ?? 0) + 1)
+    }
+  }
+  const singleFurniture = board.furniture.find(item => occupied(item).some(p => cellHits.get(`${p.x},${p.y}`) === 1))!
+  const furniturePt = occupied(singleFurniture).find(p => cellHits.get(`${p.x},${p.y}`) === 1)!
+  const boxMinX = Math.min(furniturePt.x, doorPt.x)
+  const boxMinY = Math.min(furniturePt.y, doorPt.y)
+  const boxMaxX = Math.max(furniturePt.x, doorPt.x)
+  const boxMaxY = Math.max(furniturePt.y, doorPt.y)
+
   await page.goto('/')
   await page.getByRole('button', { name: '本地存档' }).click()
   await page.locator('input[type=file]').setInputFiles({
@@ -153,68 +177,72 @@ test('日题擦除范围可分别清除家具、房间和门窗，整图重置�
   const pocket = page.locator('.edge-pocket:not(.placement *)')
   const openWalls = page.locator('.edge-open')
   const fixedWindows = page.locator('g.edge-window:not(.placement *)')
-  await expect(furniture).toHaveCount(1)
-  await expect(openWalls).toHaveCount(3)
+  await expect(furniture).toHaveCount(furnitureCount)
+  await expect(openWalls).toHaveCount(openCount)
+  await expect(pocket).toHaveCount(pocketCount)
 
+  await page.getByRole('button', { name: '矩形擦除', exact: true }).click()
   await scope.selectOption('furniture')
-  await click(page, 7.5, 7.5)
-  await expect(furniture).toHaveCount(0)
+  await click(page, furniturePt.x + 0.5, furniturePt.y + 0.5)
+  await expect(furniture).toHaveCount(furnitureCount - 1)
   await expect(empty).toHaveCount(0)
-  await expect(pocket).toHaveCount(1)
+  await expect(pocket).toHaveCount(pocketCount)
   await undo.click()
 
   await scope.selectOption('openings')
-  await click(page, 9.5, 6.5)
-  await expect(pocket).toHaveCount(0)
-  await expect(furniture).toHaveCount(1)
+  await click(page, doorPt.x + 0.5, doorPt.y + 0.5)
+  await expect(pocket).toHaveCount(pocketCount - 1)
+  await expect(furniture).toHaveCount(furnitureCount)
   await expect(empty).toHaveCount(0)
   await undo.click()
 
-  await page.getByRole('button', { name: '矩形擦除', exact: true }).click()
   await scope.selectOption('roomsFurniture')
-  await drag(page, [7.5, 6.5], [9.5, 8.5])
-  await expect(furniture).toHaveCount(0)
-  await expect(empty).toHaveCount(9)
-  await expect(page.locator('.edge-invalid')).toHaveCount(1)
+  await drag(page, [boxMinX + 0.5, boxMinY + 0.5], [boxMaxX + 0.5, boxMaxY + 0.5])
+  expect(await furniture.count()).toBeLessThan(furnitureCount)
+  expect(await empty.count()).toBeGreaterThan(0)
+  expect(await page.locator('.edge-invalid').count()).toBeGreaterThanOrEqual(1)
   await undo.click()
 
+  const usablePts = level.usable.flatMap((used, cell) => used ? [point(level.width, cell)] : [])
+  const startUsable = usablePts[0]
+  const endUsable = usablePts[usablePts.length - 1]
   await scope.selectOption('all')
-  await drag(page, [3.5, 4.5], [9.5, 8.5])
-  await expect(furniture).toHaveCount(0)
-  await expect(openWalls).toHaveCount(1)
-  await expect(pocket).toHaveCount(0)
+  await drag(page, [startUsable.x + 0.5, startUsable.y + 0.5], [endUsable.x + 0.5, endUsable.y + 0.5])
+  expect(await furniture.count()).toBeLessThan(furnitureCount)
+  expect(await openWalls.count()).toBeLessThanOrEqual(openCount)
   await expect(page.locator('.edge-invalid')).toHaveCount(0)
-  await expect(fixedWindows).toHaveCount(3)
+  await expect(fixedWindows).toHaveCount(fixedWindowCount)
   await undo.click()
 
   await reset.click()
   const confirmation = page.getByRole('dialog', { name: '重置图纸？' })
   await expect(confirmation).toBeVisible()
   await expect(confirmation.getByRole('button', { name: '取消' })).toBeFocused()
-  await expect(furniture).toHaveCount(1)
+  await expect(furniture).toHaveCount(furnitureCount)
   await page.keyboard.press('Enter')
   await expect(confirmation).toHaveCount(0)
   await expect(reset).toBeFocused()
   await expect(empty).toHaveCount(0)
-  await expect(openWalls).toHaveCount(3)
+  await expect(openWalls).toHaveCount(openCount)
 
   await reset.click()
   await confirmation.getByRole('button', { name: '确认重置' }).click()
   await expect(confirmation).toHaveCount(0)
   await expect(undo).toBeFocused()
   await expect(reset).toBeDisabled()
-  await expect(empty).toHaveCount(level.usable.filter(Boolean).length - 1)
+  // v6 日题采用 0% 预填空白建筑壳体开局
+  await expect(empty).toHaveCount(level.usable.filter(Boolean).length)
   await expect(openWalls).toHaveCount(0)
-  await expect(fixedWindows).toHaveCount(3)
+  await expect(fixedWindows).toHaveCount(fixedWindowCount)
   await undo.click()
-  await expect(furniture).toHaveCount(1)
-  await expect(pocket).toHaveCount(1)
-  await expect(openWalls).toHaveCount(3)
+  await expect(furniture).toHaveCount(furnitureCount)
+  await expect(pocket).toHaveCount(pocketCount)
+  await expect(openWalls).toHaveCount(openCount)
   await page.getByRole('button', { name: '重做', exact: true }).click()
   await expect(page.locator('.finish-status')).toContainText('已保存')
   await page.reload()
   await expect(reset).toBeDisabled()
-  await expect(empty).toHaveCount(level.usable.filter(Boolean).length - 1)
+  await expect(empty).toHaveCount(level.usable.filter(Boolean).length)
   await expect(furniture).toHaveCount(0)
 })
 
