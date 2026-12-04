@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { teaching } from '../content/levels.ts'
+import { legacyTeaching } from '../content/legacy-levels.ts'
 import { mergeSaves, readArchive } from '../src/app/storage.ts'
 
 describe('本地存档', () => {
@@ -13,5 +14,18 @@ describe('本地存档', () => {
     expect(() => readArchive({ schemaVersion: 2, saves: existing })).toThrow()
     expect(() => readArchive({ schemaVersion: 1, saves: { [level.id]: { ...replay, board: {} } } })).toThrow()
     expect(existing[level.id]).toEqual(first)
+  })
+
+  it('兼容读取 v1 与 v2 旧版教学草稿', () => {
+    const v1 = legacyTeaching[0]
+    const v2 = legacyTeaching.find(item => item.level.id === 'lesson-01-2')!
+    const loaded = readArchive({
+      schemaVersion: 1,
+      saves: {
+        [v1.level.id]: { board: v1.reference, hints: 0 },
+        [v2.level.id]: { board: v2.reference, hints: 1 },
+      },
+    })
+    expect(Object.keys(loaded).sort()).toEqual(['lesson-01', 'lesson-01-2'])
   })
 })

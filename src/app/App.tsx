@@ -34,7 +34,7 @@ type ModalName = 'chapters' | 'about' | 'theme' | 'hint' | 'result' | 'storage' 
 type Session = { level: Level; reference: () => Promise<Board>; number?: number; legacy?: boolean }
 function lesson(i: number, legacy = false): Session {
   const { level, reference } = (legacy ? legacyTeaching : teaching)[i]
-  return { level, reference: async () => reference, number: i + 1, legacy }
+  return { level, reference: async () => reference, number: legacy ? (i % 24) + 1 : i + 1, legacy }
 }
 const symbols: Record<Tool, typeof SquareDashed> = {
   rect: SquareDashed, eraseRect: Eraser, open: DoorOpen, wall: Grid2X2, swing: DoorOpen,
@@ -679,7 +679,7 @@ function Workspace({ session, save, onSave, openChapters, next, closeLevel, stat
       </div>
       <div className="modal-actions">
         <button className="plain" onClick={() => { setModal(null); closeLevel() }}>返回关卡目录</button>
-        {number && number < teaching.length && <button className="primary" onClick={next}>下一关 <ArrowRight size={17} /></button>}
+        {!session.legacy && number && number < teaching.length && <button className="primary" onClick={next}>下一关 <ArrowRight size={17} /></button>}
       </div>
     </Modal>
   </>
@@ -910,7 +910,7 @@ export default function App() {
         }}>{prefer ? '采用导入草稿' : '保留本地草稿'}</button>)}</div></>}
       {hasOldLessons && <details><summary>旧版教学草稿</summary><div className="old-daily">
         {legacyTeaching.map(({ level }, i) => saves[level.id] && <button className="plain" key={level.id}
-          onClick={() => openLesson(i, true)}>{level.title}</button>)}
+          onClick={() => openLesson(i, true)}>{level.id.endsWith('-2') ? `${level.title} · v2` : level.title}</button>)}
       </div></details>}
       {oldDaily.length > 0 && <details><summary>每日挑战草稿</summary><div className="old-daily">
         {oldDaily.map(id => <button className="plain" key={id} disabled={dailyLoading} onClick={() => void openDaily(id.slice(6, 16), id)}>{id.slice(6, 16)} · v{id.slice(17)}</button>)}

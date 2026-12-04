@@ -3,6 +3,7 @@ import type { Shell } from '../packages/domain/shell.ts'
 import { catalog } from '../packages/domain/catalog.ts'
 import { blank, rooms, versions } from '../packages/domain/model.ts'
 import type { Board, Constraint, Edge, Furniture, Level, Opening, RoomType } from '../packages/domain/model.ts'
+import { legacyTeachingV2 } from './legacy-levels-v2.ts'
 
 export const area = (type: RoomType, min: number): Constraint =>
   ({ kind: 'slots', type, slots: [[{ kind: 'area', min }]], label: `${rooms[type]}至少 ${min} 格` })
@@ -305,7 +306,7 @@ const outlines: Shell[] = [
   '侧凹口', '缺角', '双退台', '双缺角', '错层', '梯形退台',
 ]
 
-export const legacyTeaching = entries.map((entry, i) => {
+const legacyTeachingV1 = entries.map((entry, i) => {
   const usable = shellMask(entry.n, entry.n, outlines[i])
   const reference = maskBoard(entry.build(0), usable)
   const level: Level = {
@@ -317,3 +318,5 @@ export const legacyTeaching = entries.map((entry, i) => {
   }
   return { level, reference, alternative: maskBoard(entry.build(1), usable) }
 })
+
+export const legacyTeaching = [...legacyTeachingV1, ...legacyTeachingV2]

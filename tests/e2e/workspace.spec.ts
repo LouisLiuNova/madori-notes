@@ -27,9 +27,11 @@ async function drag(page: Page, a: [number, number], b: [number, number]) {
   await page.mouse.up()
 }
 
-async function unlock(page: Page, n: number) {
-  const saves = Object.fromEntries(teaching.slice(0, n - 1).map(({ level, reference }) =>
-    [level.id, { board: reference, hints: 0, completed: { at: '2026-11-12T01:00:00.000Z', hints: 0 } }]))
+async function unlock(page: Page, n: number, draft?: (typeof teaching)[number]['reference']) {
+  const saves: Record<string, { board: (typeof teaching)[number]['reference']; hints: number; completed?: { at: string; hints: number } }> =
+    Object.fromEntries(teaching.slice(0, n - 1).map(({ level, reference }) =>
+      [level.id, { board: reference, hints: 0, completed: { at: '2026-11-12T01:00:00.000Z', hints: 0 } }]))
+  if (draft) saves[teaching[n - 1].level.id] = { board: draft, hints: 0 }
   await page.getByRole('button', { name: '本地存档' }).click()
   await page.locator('input[type=file]').setInputFiles({
     name: '验收存档.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ schemaVersion: 1, saves })),
@@ -218,39 +220,41 @@ test('日题擦除范围可分别清除家具、房间和门窗，整图重置�
 
 test('拉门只放在连续隔墙，墙被擦掉后显示冲突且可撤销', async ({ page }) => {
   await page.goto('/')
-  await unlock(page, 8)
+  const draft = { ...teaching[7].reference, openings: [teaching[7].reference.openings[1]] }
+  await unlock(page, 8, draft)
   const undo = page.getByRole('button', { name: '撤销' })
   const pocket = page.locator('.edge-pocket:not(.placement *)')
   await page.getByRole('button', { name: '拉门', exact: true }).click()
-  await click(page, 2, 1.5)
-  await click(page, 4, 6.5)
-  await expect(pocket).toHaveCount(0)
+  await click(page, 2, 4.5)
+  await click(page, 3.5, 3)
+  await expect(pocket).toHaveCount(1)
   await expect(page.locator('.placement.invalid')).toHaveCount(1)
   await expect(page.locator('.plan-target-label')).toHaveText('×')
   await expect(page.locator('.edit-feedback')).toContainText('拉门需要两段连续的普通隔墙')
   await expect(undo).toBeDisabled()
-  await click(page, 4, 1.5)
-  await expect(pocket).toHaveCount(1)
+  await click(page, 3, 3.5)
+  await expect(pocket).toHaveCount(2)
   await expect(page.getByText('全局规则已满足')).toBeVisible()
   await page.getByRole('button', { name: '矩形擦除', exact: true }).click()
-  await click(page, 4.5, 1.5)
+  await click(page, 3.5, 3.5)
   await expect(page.locator('.edge-invalid')).toHaveCount(1)
-  await expect(pocket).toHaveCount(0)
-  await undo.click()
   await expect(pocket).toHaveCount(1)
   await undo.click()
-  await expect(pocket).toHaveCount(0)
+  await expect(pocket).toHaveCount(2)
+  await undo.click()
+  await expect(pocket).toHaveCount(1)
   await expect(page.getByText('餐厅需要开口和一条通往主入口的路线。')).toBeVisible()
 })
 
 test('外窗只放在外墙，推门只能放在墙段上', async ({ page }) => {
   await page.goto('/')
-  await unlock(page, 9)
+  const draft = { ...teaching[8].reference, openings: [], openEdges: [] }
+  await unlock(page, 9, draft)
   const windows = page.locator('g.edge-window:not(.placement *)')
   const doors = page.locator('g.door:not(.placement *)')
   const undo = page.getByRole('button', { name: '撤销' })
   await page.getByRole('button', { name: '外窗', exact: true }).click()
-  await click(page, 4, 4.5)
+  await click(page, 4, 3.5)
   await click(page, 9, 3.5)
   await click(page, 8.67, 4.5)
   await expect(windows).toHaveCount(1)
@@ -259,27 +263,31 @@ test('外窗只放在外墙，推门只能放在墙段上', async ({ page }) => 
   await expect(windows).toHaveCount(2)
   await undo.click()
   await page.getByRole('button', { name: '推门', exact: true }).click()
-  await click(page, 6, 4.5)
+  await click(page, 6, 3.5)
   await expect(doors).toHaveCount(1)
   await expect(undo).toBeDisabled()
-  await click(page, 4, 4.5)
+  await click(page, 4, 3.5)
   await expect(doors).toHaveCount(2)
 })
 
 test('家具摆放和移动驱动覆盖、全局状态与提交', async ({ page }) => {
   await page.goto('/')
-  await unlock(page, 20)
+  const draft = {
+    ...teaching[19].reference,
+    furniture: teaching[19].reference.furniture.filter(item => item.type === 'smartFridge'),
+  }
+  await unlock(page, 20, draft)
   await page.getByRole('button', { name: /智能电视 2×1/ }).click()
   await page.keyboard.press('r')
-  await click(page, 5.5, 2.5)
+  await click(page, 3.5, 1.5)
   await expect(page.getByText('智能电视的所有占地都需要 Wi-Fi。')).toBeVisible()
   await page.getByRole('button', { name: /路由器 1×1/ }).click()
-  await click(page, 6.5, 3.5)
+  await click(page, 5.5, 2.5)
   await page.getByRole('checkbox', { name: 'Wi-Fi' }).check()
   await expect(page.locator('.wifi-radius')).toHaveCount(1)
   await expect(page.getByText('全局规则已满足')).toBeVisible()
   await page.getByRole('button', { name: '移动', exact: true }).click()
-  await drag(page, [6.5, 3.5], [9.5, 5.5])
+  await drag(page, [5.5, 2.5], [5.5, 7.5])
   await expect(page.getByText('智能电视的所有占地都需要 Wi-Fi。')).toBeVisible()
   await page.getByRole('button', { name: '撤销' }).click()
   await page.getByRole('button', { name: '提交图纸' }).click()
@@ -399,12 +407,13 @@ test('窄屏直接选择房间和家具，触屏绘图无横向溢出', async ({
     await page.getByRole('button', { name: /^条件 / }).tap()
     await expect(page.getByText('还有 14 格尚未分配。')).toBeVisible()
 
-    await unlock(page, 20)
+    const draft20 = { ...teaching[19].reference, furniture: [] }
+    await unlock(page, 20, draft20)
     await page.getByRole('combobox', { name: '选择家具' }).selectOption('smartTv')
     await page.getByRole('button', { name: '旋转预览', exact: true }).tap()
     await expect(page.getByText(/智能电视 · 1×2/)).toBeInViewport()
     await plan.scrollIntoViewIfNeeded()
-    const coords = await at(page, 5.5, 2.5)
+    const coords = await at(page, 3.5, 1.5)
     await page.touchscreen.tap(coords.x, coords.y)
     await expect(plan.locator('.placement')).toBeVisible()
     await expect(plan.locator('[data-object]')).toHaveCount(0)
@@ -484,14 +493,17 @@ test('两间卧室分别满足面积、外窗和走廊动线后才能提交', as
   const rectangle = page.getByRole('button', { name: '矩形', exact: true })
   await rectangle.click()
   await page.getByRole('button', { name: '卧室', exact: true }).click()
-  await drag(page, [.5, .5], [3.5, 3.5])
-  await drag(page, [.5, 5.5], [3.5, 7.5])
+  await drag(page, [.5, .5], [3.5, 2.5])
+  await drag(page, [.5, 4.5], [3.5, 7.5])
   await page.getByRole('button', { name: '客厅', exact: true }).click()
-  await drag(page, [5.5, .5], [8.5, 7.5])
+  await drag(page, [5.5, .5], [7.5, 5.5])
+  await page.getByRole('button', { name: '走廊', exact: true }).click()
+  await drag(page, [4.5, .5], [4.5, 7.5])
+  await drag(page, [.5, 3.5], [3.5, 3.5])
   await page.getByRole('button', { name: '提交图纸' }).click()
   await expect(page.locator('.finish-status')).toContainText('还有未满足的条件')
   await page.getByRole('button', { name: '开放', exact: true }).click()
-  for (const [x, y] of [[1.5, 4], [1.5, 5], [5, 4.5]]) await click(page, x, y)
+  for (const [x, y] of [[2.5, 3], [2.5, 4], [5, 3.5]]) await click(page, x, y)
   await expect(page.getByText('全局规则已满足')).toBeVisible()
   await page.getByRole('button', { name: '提交图纸' }).click()
   await expect(page.getByRole('dialog', { name: '委托已完成' })).toBeVisible()
@@ -628,7 +640,8 @@ test('异步拖绘报告迟到时不覆盖落定后的图纸状态', async ({ pa
 
 test('重叠家具可选中上层旋转，底层可移除并恢复', async ({ page }) => {
   await page.goto('/')
-  await unlock(page, 13)
+  const draft13 = { ...teaching[12].reference, furniture: [] }
+  await unlock(page, 13, draft13)
   const plan = page.getByRole('application', { name: boardName })
   const move = page.getByRole('button', { name: '移动', exact: true })
   const undo = page.getByRole('button', { name: '撤销', exact: true })

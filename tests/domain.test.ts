@@ -166,12 +166,45 @@ describe('关卡与存档', () => {
   it('跨墙联网必须把智能灯放在卧室，放在有信号的客厅无法通关', () => {
     const { level, reference } = structuredClone(teaching[18])
     const lamp = reference.furniture.find(item => item.type === 'smartLamp')!
-    lamp.x = 4
+    lamp.x = 2
     const report = validate(level, reference)
     expect(report.global.every(result => result.status === 'satisfied')).toBe(true)
     expect(report.level.filter(result => result.status !== 'satisfied')).toEqual([
       expect.objectContaining({ id: `rule-${level.constraints.findIndex(rule => rule.kind === 'furniture' && rule.room === 'bedroom')}` }),
     ])
+  })
+
+  it('新版 24 关从第 3 关起全空白开局，覆盖全部 29 种家具，并检验核心解谜咬合', () => {
+    expect(teaching).toHaveLength(24)
+    expect(legacyTeaching).toHaveLength(48)
+    for (let i = 2; i < teaching.length; i++) {
+      expect(teaching[i].level.initial.roomTypes.filter(Boolean)).toHaveLength(0)
+    }
+    const usedFurniture = new Set(teaching.flatMap(({ level }) => level.furnitureTypes))
+    expect(usedFurniture.size).toBe(Object.keys(catalog).length)
+
+    // 第 6 关天井町屋：内庭空缺形成外墙并承接固定窗
+    const machiya = validate(teaching[5].level, teaching[5].reference)
+    expect(machiya.boundaries.get('V:3:2')).toBe('window')
+    expect(machiya.boundaries.get('H:4:4')).toBe('window')
+
+    // 第 16 关玄关屏风：移走装饰柜后主入口直视床
+    const screen = structuredClone(teaching[15])
+    screen.reference.furniture = screen.reference.furniture.filter(item => item.type !== 'displayCabinet')
+    expect(validate(screen.level, screen.reference).level.some(item => item.status === 'conflict')).toBe(true)
+
+    // 第 18 关破除穿堂煞（高柜屏风解）：移走装饰柜后触发门窗对冲冲突
+    const fengshui = structuredClone(teaching[17])
+    fengshui.alternative.furniture = fengshui.alternative.furniture.filter(item => item.type !== 'displayCabinet')
+    const facingIndex = fengshui.level.constraints.findIndex(rule => rule.kind === 'noFacing')
+    expect(validate(fengshui.level, fengshui.alternative).level[facingIndex].status).toBe('conflict')
+
+    // 第 21 关悬挑追网与第 23 关双路由接力：少放一台路由器无法完成全格覆盖
+    for (const index of [20, 22]) {
+      const sample = structuredClone(teaching[index])
+      sample.reference.furniture = sample.reference.furniture.filter(item => item.id !== 'router-2')
+      expect(validate(sample.level, sample.reference).complete).toBe(false)
+    }
   })
 
   it('不规则边界的凹口是外轮廓，空缺不计入面积或动线', () => {
