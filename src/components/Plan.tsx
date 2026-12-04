@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import DimensionLines from './DimensionLines.tsx'
 import FurnitureSymbol from './FurnitureSymbol.tsx'
 import type { KeyboardEvent, PointerEvent } from 'react'
@@ -56,11 +56,14 @@ function DoorSymbol({ opening }: { opening: Opening }) {
 
 export default function Plan({ level, board, report, selection, layers, highlight, view, setView, preview, commit, readOnly, selectedObject, selectObject, feedback, panMode, stopView, changes }: Props) {
   const svg = useRef<SVGSVGElement>(null)
+  const viewRef = useRef(view)
+  useLayoutEffect(() => { viewRef.current = view }, [view])
   const gesture = useRef<{ id: number; start: Hit; last: Hit; before: Board; next: Board; selection: Selection; touchPlacement: boolean } | null>(null)
   const touches = useRef(new Map<number, { x: number; y: number }>())
   const pinch = useRef<{ x: number; y: number; length: number; view: View; scale: number } | null>(null)
   const pan = useRef<{ id: number; x: number; y: number; view: View; scale: number } | null>(null)
   const spaceHeld = useRef(false)
+  const [rectDrag, setRectDrag] = useState<{ start: Hit; end: Hit } | null>(null)
   const [touchAnchor, setTouchAnchor] = useState<{ hit: Hit; tool: Tool } | null>(null)
   const [keyboardActive, setKeyboardActive] = useState(false)
   const [placing, setPlacing] = useState(false)
@@ -72,12 +75,59 @@ export default function Plan({ level, board, report, selection, layers, highligh
   if (keyboardAnchor && !keyboardStart) setKeyboardAnchor(null)
   const width = level.width + 3.15
   const height = level.height + 2.47
+
+  useEffect(() => {
+    const element = svg.current
+    if (!element) return
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return
+      event.preventDefault()
+      stopView()
+      const current = viewRef.current
+      const factor = Math.exp(-event.deltaY * 0.004)
+      const zoom = Math.max(1, Math.min(3, current.zoom * factor))
+      if (Math.abs(zoom - current.zoom) < 0.001) return
+      const rect = element.getBoundingClientRect()
+      if (!rect.width || !rect.height) return
+      const scale = 1 / (element.getScreenCTM()?.a || 1)
+      const nextScale = scale * current.zoom / zoom
+      const offsetX = event.clientX - rect.left - rect.width / 2
+      const offsetY = event.clientY - rect.top - rect.height / 2
+      setView(clampView({
+        zoom,
+        x: current.x + offsetX * (scale - nextScale),
+        y: current.y + offsetY * (scale - nextScale),
+      }, width, height))
+    }
+    element.addEventListener('wheel', onWheel, { passive: false })
+    return () => element.removeEventListener('wheel', onWheel)
+  }, [width, height, setView, stopView])
+
   const highlightCells = new Set(highlight?.cells)
   const highlightEdges = new Set(highlight?.edges)
   const outline = new Set(report.global.filter(item => item.status === 'conflict').flatMap(item => item.objects))
   const invalidOpenings = new Set(report.global.filter(item => item.status === 'conflict' && item.id.startsWith('opening-')).map(item => item.id))
   const structure = layers.includes('结构')
   const cursorHit = keyboardHit(level, cursor, keyboardSide)
+  const rectSelection = useMemo(() => {
+    if (!isRectangleTool(selection.tool) || readOnly || panMode) return null
+    const range = rectDrag ?? (keyboardStart ? { start: keyboardStart, end: cursorHit } : null)
+    if (!range || range.start.cell < 0 || range.end.cell < 0) return null
+    const a = point(level.width, range.start.cell)
+    const b = point(level.width, range.end.cell)
+    const x = Math.min(a.x, b.x)
+    const y = Math.min(a.y, b.y)
+    const w = Math.abs(a.x - b.x) + 1
+    const h = Math.abs(a.y - b.y) + 1
+    if (w === 1 && h === 1 && !keyboardStart) return null
+    let usable = 0
+    for (let cy = y; cy < y + h; cy++) {
+      for (let cx = x; cx < x + w; cx++) {
+        if (index(level, cx, cy) >= 0) usable++
+      }
+    }
+    return { x, y, w, h, usable }
+  }, [cursorHit, keyboardStart, level, panMode, readOnly, rectDrag, selection.tool])
   const placement = selection.tool === 'furniture' || edgeTools.has(selection.tool)
   const target = readOnly || panMode || placing ? null : hover ?? (touchAnchor?.tool === selection.tool ? touchAnchor.hit : null) ??
     (keyboardActive ? cursorHit : null)
@@ -145,6 +195,7 @@ export default function Plan({ level, board, report, selection, layers, highligh
           view, scale: 1 / (event.currentTarget.getScreenCTM()?.a || 1) }
         pan.current = null
         gesture.current = null
+        setRectDrag(null)
         setPlacing(false)
         setHover(null)
         setTouchAnchor(null)
@@ -168,6 +219,7 @@ export default function Plan({ level, board, report, selection, layers, highligh
     if (selection.tool === 'move') selectAt(target, selection)
     const next = selection.tool === 'move' || touchPlacement ? board : edit(level, board, target, selection, target)
     gesture.current = { id: event.pointerId, start: target, last: target, before: board, next, selection, touchPlacement }
+    setRectDrag(isRectangleTool(selection.tool) && target.cell >= 0 ? { start: target, end: target } : null)
     if (!touchPlacement) setTouchAnchor(null)
     setHover(target)
     if (target.cell >= 0) setCursor(target.cell)
@@ -203,6 +255,9 @@ export default function Plan({ level, board, report, selection, layers, highligh
     if (!action || action.id !== event.pointerId || !target || (action.last.cell === target.cell && action.last.edge === target.edge)) return
     if (isRectangleTool(action.selection.tool) || action.selection.tool === 'move') {
       action.next = edit(level, action.before, target, action.selection, action.start)
+      if (isRectangleTool(action.selection.tool) && target.cell >= 0) {
+        setRectDrag({ start: action.start, end: target })
+      }
     } else if (!action.touchPlacement && (action.selection.tool === 'open' || action.selection.tool === 'wall')) {
       action.next = edit(level, action.next, target, action.selection, action.start)
     }
@@ -217,6 +272,7 @@ export default function Plan({ level, board, report, selection, layers, highligh
     const action = gesture.current
     if (action?.id !== event.pointerId) return
     gesture.current = null
+    setRectDrag(null)
     setPlacing(false)
     preview(null)
     if (cancel) { setHover(null); setTouchAnchor(null); return }
@@ -278,6 +334,7 @@ export default function Plan({ level, board, report, selection, layers, highligh
     }
     if (event.key === 'Escape') {
       gesture.current = null
+      setRectDrag(null)
       setPlacing(false)
       setHover(null)
       setKeyboardActive(false)
@@ -404,6 +461,12 @@ export default function Plan({ level, board, report, selection, layers, highligh
       {placementPreview.opening && <DoorSymbol opening={placementPreview.opening} />}
     </g>}
     {failed && <line {...line(failed.hit.edge, .07)} className="edge-invalid" />}
+    {rectSelection && <g className="rect-preview-group" aria-hidden="true">
+      <rect x={rectSelection.x + .03} y={rectSelection.y + .03} width={rectSelection.w - .06} height={rectSelection.h - .06} className="rect-preview" />
+      <text className="rect-preview-label" x={rectSelection.x + rectSelection.w / 2} y={Math.max(.26, rectSelection.y - .12)}>
+        {selection.tool === 'eraseRect' ? `擦除 ${rectSelection.w}×${rectSelection.h}` : `${rectSelection.w}×${rectSelection.h} · ${rectSelection.usable} 格`}
+      </text>
+    </g>}
     {keyboardStart && <rect x={point(level.width, keyboardStart.cell).x + .1} y={point(level.width, keyboardStart.cell).y + .1}
       width=".8" height=".8" className="cell-mark" />}
     {target && (placementPreview || aimedObject) && (() => {

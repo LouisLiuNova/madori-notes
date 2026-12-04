@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import {
-  ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpFromLine, BookOpen, CalendarDays, Check, ChevronDown,
+  Archive, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpFromLine, BookOpen, CalendarDays, Check, ChevronDown,
   ChevronRight, CircleHelp, CircleX, Compass, DoorOpen, Eraser, FlipHorizontal2, Focus, Grid2X2, Hand, Layers3,
   Lightbulb, LockKeyhole, Minus, MousePointer2, PanelsTopLeft, Plus, Redo2, RotateCw, SquareDashed,
   Sun, Trash2, Undo2, Wifi, X,
@@ -304,6 +304,9 @@ function Workspace({ session, save, onSave, openChapters, next, closeLevel, stat
         if (key === 'r') rotate()
         if (key === 'f') mirror()
         if (key === 'q' && (selection.tool === 'move' || selection.tool === 'remove')) cycleTarget()
+        if (event.key === '+' || event.key === '=') { event.preventDefault(); zoomBy(.25) }
+        if (event.key === '-' || event.key === '_') { event.preventDefault(); zoomBy(-.25) }
+        if (key === '0') { event.preventDefault(); animateView(centered) }
       }
     }
     window.addEventListener('keydown', shortcut)
@@ -388,6 +391,16 @@ function Workspace({ session, save, onSave, openChapters, next, closeLevel, stat
   const furnitureDetails = selection.tool === 'furniture' && furniture &&
     `${furniture.name} · ${turned ? furniture.height : furniture.width}×${turned ? furniture.width : furniture.height} · ${{ N: '初始', E: '顺转 90°', S: '顺转 180°', W: '顺转 270°' }[selection.rotation]} · 使用侧：${usageLabels[furniture.usage]} · 适用：${furniture.rooms.map(room => rooms[room]).join('、')}`
 
+  const hasWindows = level.openingTypes.includes('window') || level.fixed.some(item => item.kind === 'window')
+  const hasBearing = level.bearing.length > 0
+  const activeToolSummary = panMode
+    ? '平移画布'
+    : selection.tool === 'rect'
+      ? rooms[selection.room]
+      : selection.tool === 'furniture'
+        ? (furniture?.name ?? '家具')
+        : toolNames[selection.tool]
+
   const layerOptions = <div className="layer-options">
     {layers.map(layer => <label key={layer}><input type="checkbox" checked={visibleLayers.includes(layer)}
       onChange={() => setLayers(current => current.includes(layer) ? current.filter(item => item !== layer) : [...current, layer])} />
@@ -453,11 +466,11 @@ function Workspace({ session, save, onSave, openChapters, next, closeLevel, stat
         <div className="level-title">
           <div className="level-number" aria-label={number ? `第 ${number} 关` : undefined}>{number ? String(number).padStart(2, '0') : <CalendarDays size={25} />}</div>
           <div><h1 ref={levelTitle} tabIndex={-1}>{level.title}</h1><p>{number ? level.brief : `${level.date} · ${level.difficulty}`}</p></div>
-          <button className="plain intro-rules" onClick={() => setModal('rules')}><CircleHelp size={17} />规则说明</button>
+          <button className="plain intro-rules" aria-label="规则说明" title="规则说明" onClick={() => setModal('rules')}><CircleHelp size={17} /><span>规则说明</span></button>
         </div>
       </div>
 
-      <main className="studio">
+      <main id="workspace-main" className="studio">
         <aside id="commission-brief" className="panel brief-panel" data-expanded={showBrief} aria-label="委托条件">
           <div className="brief-heading"><h2>委托清单</h2>
             <button className="plain mobile-brief-return" onClick={() => {
@@ -495,22 +508,28 @@ function Workspace({ session, save, onSave, openChapters, next, closeLevel, stat
                 setReference(null)
                 sheetTitle.current?.focus({ preventScroll: true })
               }}><ArrowLeft size={15} />返回编辑</button>}
-              <button className="icon-btn" aria-label="缩小" title="缩小" disabled={view.zoom <= 1}
+              {!readOnly && <button className="plain sheet-pan-desktop" aria-pressed={panMode}
+                onClick={() => setPanMode(current => !current)} title="拖动平移画布（图纸聚焦后也可按住空格拖动）"><Hand size={16} />平移</button>}
+              <button className="icon-btn" aria-label="缩小" title="缩小 (-)" disabled={view.zoom <= 1}
                 onClick={() => zoomBy(-.25)}><Minus size={16} /></button>
               <span className="zoom">{Math.round(view.zoom * 100)}%</span>
-              <button className="icon-btn" aria-label="放大" title="放大" disabled={view.zoom >= 3}
+              <button className="icon-btn" aria-label="放大" title="放大 (+)" disabled={view.zoom >= 3}
                 onClick={() => zoomBy(.25)}><Plus size={16} /></button>
-              <button className="icon-btn center-button" aria-label="居中" title="居中" onClick={() => animateView(centered)}><Focus size={17} /></button>
+              <button className="icon-btn center-button" aria-label="居中" title="居中 (0)" onClick={() => animateView(centered)}><Focus size={17} /></button>
             </div>
           </div>
           <div className="sheet-utilities">
-            {!readOnly && <button className="plain" aria-pressed={panMode}
+            {!readOnly && <button className="plain sheet-pan-mobile" aria-pressed={panMode}
               onClick={() => setPanMode(current => !current)} title="图纸获得焦点后也可按住空格拖动"><Hand size={16} />平移</button>}
             <button className="plain mobile-palette-toggle" aria-controls="drawing-palette" aria-expanded={showPalette}
               onClick={() => {
                 setShowPalette(!showPalette)
                 if (!showPalette) requestAnimationFrame(() => document.getElementById('drawing-palette')?.scrollIntoView({ block: 'nearest' }))
               }}>绘图工具 <ChevronDown size={14} /></button>
+            {!readOnly && <span className="mobile-active-tool" aria-live="polite">
+              {selection.tool === 'rect' && !panMode && <i className={`swatch room-${selection.room}`} aria-hidden="true" />}
+              当前：{activeToolSummary}
+            </span>}
           </div>
           <div className="drawing" ref={drawing}>
             <div className="drawing-content" key={reference ? 'reference' : 'editor'}>
@@ -531,7 +550,10 @@ function Workspace({ session, save, onSave, openChapters, next, closeLevel, stat
             <span className="edit-message" role="status">{editFeedback.message && <span key={editFeedback.revision}>{editFeedback.message}</span>}</span>
           </div>}
           <div className="sheet-legend">
-            <span><i className="legend-line" />固定外墙</span><span><i className="legend-empty" />未分配</span>
+            <span><i className="legend-line" />固定外墙</span>
+            {hasBearing && <span><i className="legend-bearing" />承重墙</span>}
+            {hasWindows && <span><i className="legend-window" />外窗</span>}
+            <span><i className="legend-empty" />未分配</span>
             <span><i className="legend-entry" />主入口</span>
             {visibleLayers.includes('结构') && <span>图示尺寸 mm</span>}
             {visibleLayers.includes('Wi-Fi') && <span><Wifi size={14} />Wi-Fi 覆盖</span>}
@@ -580,7 +602,16 @@ function Workspace({ session, save, onSave, openChapters, next, closeLevel, stat
           </div>
         </section>
 
-        <aside id="drawing-palette" className="palette-panel" data-expanded={showPalette} aria-label="绘图工具">{palette}</aside>
+        <aside id="drawing-palette" className="palette-panel" data-expanded={showPalette} aria-label="绘图工具">
+          <div className="palette-mobile-bar">
+            <strong>绘图工具</strong>
+            <button className="plain" onClick={() => {
+              setShowPalette(false)
+              drawing.current?.scrollIntoView({ block: 'nearest' })
+            }}>收起工具</button>
+          </div>
+          {palette}
+        </aside>
       </main>
 
       <div className="finish-bar">
@@ -601,21 +632,37 @@ function Workspace({ session, save, onSave, openChapters, next, closeLevel, stat
       <div className="modal-actions"><button className="primary" onClick={() => setModal(null)}>返回图纸<ArrowRight size={16} /></button></div>
     </Modal>
     <Modal open={modal === 'rules'} title="规则说明" close={() => setModal(null)}>
-      <ul className="rule-list">
-        <li>涂绘所有可用格。同类四向连成一间房；承重墙完全截断时才分房。</li>
-        <li>面积和数量都是下限。房间须有门或开放边界，并有至少一格可到达主入口。</li>
-        <li>家具不能堵住门洞，需使用的家具须保留至少一个可达使用格。家具可移动，地毯可与家具叠放。</li>
-        <li>推门可放在普通隔墙或外墙，外窗只可放在外墙。拉门需要连续两段普通隔墙，分别作为洞口和收纳墙。</li>
-        <li>Wi-Fi 半径以格中心计算，跨墙覆盖取并集。</li>
-        <li>图示以 1 格对应 1000 mm 标注定位轴线和轮廓尺寸。委托条件仍以格数计算。</li>
-        <li>矩形 M，矩形擦除 E，旋转 R，镜像 F。点按编辑单格，拖动选定矩形。键盘用方向键选格，Shift + 方向键选边，Enter 应用工具。矩形工具用 Enter 分别选定两个角。</li>
-        <li>使用「平移」或让图纸获得焦点后按住空格拖动。触屏可双指缩放和平移，参考图支持同样的浏览操作。</li>
-        <li>触屏摆放家具或门窗时，先点选落点预览，可调整朝向，再次点按落点即可放置。移动工具点选家具后可原地旋转，按 Q 或使用「切换重叠目标」可选中底层物件。</li>
-        <li>选择「擦除全部」会清除选区内的房间、家具、玩家门窗和墙体改动，固定结构保留。</li>
-      </ul>
+      <div className="rules-sections">
+        <section>
+          <h3>分区与动线</h3>
+          <ul className="rule-list">
+            <li>涂绘所有可用格。同类四向连成一间房；承重墙完全截断时才分房。</li>
+            <li>面积和数量都是下限。房间须有门或开放边界，并有至少一格可到达主入口。</li>
+            <li>图示以 1 格对应 1000 mm 标注定位轴线和轮廓尺寸，委托条件按格数计算。</li>
+          </ul>
+        </section>
+        <section>
+          <h3>门窗、家具与设备</h3>
+          <ul className="rule-list">
+            <li>推门可放在普通隔墙或外墙，外窗只可放在外墙；拉门需要连续两段普通隔墙（洞口 + 收纳墙）。</li>
+            <li>家具不能堵住门洞，需使用的家具须保留至少一个可达使用格。家具可移动，地毯可与家具叠放。</li>
+            <li>Wi-Fi 半径以格中心计算，跨墙覆盖取并集。</li>
+          </ul>
+        </section>
+        <section>
+          <h3>操作与快捷键</h3>
+          <ul className="rule-list">
+            <li><kbd>M</kbd> 矩形涂绘，<kbd>E</kbd> 矩形擦除，<kbd>R</kbd> 旋转，<kbd>F</kbd> 镜像，<kbd>Q</kbd> 切换重叠目标；<kbd>+</kbd> / <kbd>-</kbd> / <kbd>0</kbd> 或 <kbd>Ctrl</kbd>+滚轮缩放与居中。</li>
+            <li>点按编辑单格，拖动选定矩形。键盘用方向键选格，<kbd>Shift</kbd>+方向键选边，<kbd>Enter</kbd> 应用工具（矩形工具选定两角）。</li>
+            <li>使用「平移」或图纸聚焦后按住 <kbd>空格</kbd> 拖动。触屏双指可缩放和平移；摆放家具或门窗先点选预览，调整朝向后再次点按放置。</li>
+            <li>选择「擦除全部」会清除选区内的房间、家具、玩家门窗和墙体改动，固定结构保留。</li>
+          </ul>
+        </section>
+      </div>
     </Modal>
     <Modal open={modal === 'hint'} title="委托提示" close={closeHint}>
-      {hintStep > 0 && <p>{level.tip}</p>}
+      <p className="muted">提示分为三级，可按需逐步查看。打开参考图仅用于对照浏览，不会覆盖你当前的草稿。</p>
+      {hintStep > 0 && <p className="hint-clue">{level.tip}</p>}
       <div className="modal-actions">
         <button className="plain" disabled={hintLoading} onClick={() => void reveal(1)}>解释线索</button>
         <button className="plain" disabled={hintLoading} onClick={() => void reveal(2)}>定位问题</button>
@@ -780,6 +827,7 @@ export default function App() {
   const close = () => { cancelDaily(); setModal(null); setIncoming(null); setNotice('') }
 
   return <>
+    <a className="skip-link" href="#workspace-main">跳到图纸工作台</a>
     <header className="topbar">
       <div className="page-width header-row">
         <button className="brand" onClick={() => showDialog('chapters')} aria-label="间取手帖关卡目录">
@@ -791,8 +839,8 @@ export default function App() {
           <button className="nav-link" data-active={!session.number} disabled={!ready || dailyLoading} onClick={() => void openDaily()}><CalendarDays size={17} />{dailyLoading && !modal ? '正在打开…' : '每日挑战'}</button>
         </nav>
         <div className="header-actions">
-          <button className="plain theme-trigger" onClick={() => showDialog('theme')}><Sun size={17} />{presets[theme]} <ChevronDown size={14} /></button>
-          <button className="icon-btn" title="本地存档" aria-label="本地存档" onClick={() => showDialog('storage')}><BookOpen size={18} /></button>
+          <button className="plain theme-trigger" aria-label={`图纸主题：${presets[theme]}`} title={`图纸主题：${presets[theme]}`} onClick={() => showDialog('theme')}><Sun size={17} /><span>{presets[theme]}</span><ChevronDown size={14} /></button>
+          <button className="icon-btn archive-trigger" title="本地存档" aria-label="本地存档" data-has-conflict={Object.keys(cloud.conflicts).length > 0 || undefined} onClick={() => showDialog('storage')}><Archive size={18} /></button>
         </div>
       </div>
     </header>
